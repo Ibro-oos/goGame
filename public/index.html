@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Экран игры (ПК)</title>
+    <style>
+        body { 
+        font-family: sans-serif; 
+        text-align: center; 
+        padding: 40px; 
+        }
+        #box { 
+        width: 100px; 
+        height: 100px; 
+        background: royalblue; 
+        margin: 30px auto; 
+        transition: 0.2s; 
+        }
+    </style>
+</head>
+<body>
+    <h1>Код комнаты: <span id="room-display"></span></h1>
+    <p>Отсканируйте QR-код телефоном (в одной Wi-Fi сети):</p>
+    <img id="qr-img" alt="QR Code" />
+    <p id="status">Ожидание игроков...</p>
+    
+    <div id="box"></div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        const roomCode = Math.random().toString(36).substring(2, 6).toUpperCase();
+        document.getElementById('room-display').textContent = roomCode;
+        socket.emit('create-room', roomCode);
+        socket.on('qr-generated', ({ qrDataUrl }) => {
+            document.getElementById('qr-img').src = qrDataUrl;
+        });
+
+        socket.on('player-joined', () => {
+            document.getElementById('status').textContent = 'Игрок подключен!';
+        });
+
+        const box = document.getElementById('box');
+        socket.on('game-action', ({ action }) => {
+            if (action === 'COLOR') {
+                box.style.background = '#' + Math.floor(Math.random()*16777215).toString(16);
+            } else if (action === 'JUMP') {
+                box.style.transform = 'translateY(-50px)';
+                setTimeout(() => box.style.transform = 'translateY(0)', 200);
+            }
+        });
+    </script>
+</body>
+</html>

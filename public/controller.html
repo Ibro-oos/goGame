@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Контроллер</title>
+    <style>
+        body { 
+            font-family: sans-serif; 
+            text-align: center; 
+            padding: 20px; 
+        }
+        button { 
+            width: 100%; 
+            padding: 25px; 
+            font-size: 20px; 
+            margin: 10px 0; 
+            cursor: pointer; 
+        }
+    </style>
+</head>
+<body>
+    <h2>Комната: <span id="room-name"></span></h2>
+    <button onclick="sendAction('COLOR')">Сменить цвет</button>
+    <button onclick="sendAction('JUMP')">Прыжок</button>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        const roomCode = new URLSearchParams(location.search).get('room');
+        document.getElementById('room-name').textContent = roomCode || 'Ошибка';
+
+        if (roomCode) {
+            socket.emit('join-room', roomCode);
+        }
+
+        function sendAction(action) {
+            socket.emit('controller-action', { roomCode, action });
+        }
+    </script>
+</body>
+</html>
