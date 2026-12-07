@@ -41,12 +41,20 @@
         });
 
         const box = document.getElementById('box');
+        let posX = 0;
+
         socket.on('game-action', ({ action }) => {
             if (action === 'COLOR') {
-                box.style.background = '#' + Math.floor(Math.random()*16777215).toString(16);
+                box.style.background = '#' + Math.floor(Math.random() * 16777215).toString(16);
             } else if (action === 'JUMP') {
-                box.style.transform = 'translateY(-50px)';
-                setTimeout(() => box.style.transform = 'translateY(0)', 200);
+                box.style.transform = `translate(${posX}px, -50px)`;
+                setTimeout(() => box.style.transform = `translate(${posX}px, 0px)`, 200);
+            } else if (action === 'MOVE_LEFT') {
+                posX -= 20;
+                box.style.transform = `translateX(${posX}px)`;
+            } else if (action === 'MOVE_RIGHT') {
+                posX += 20;
+                box.style.transform = `translateX(${posX}px)`;
             }
         });
     </script>

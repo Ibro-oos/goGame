@@ -25,7 +25,7 @@ function getLocalIp(){
 io.on('connection', (socket) => {
     socket.on('create-room', async(roomCode) => {
         socket.join(roomCode);
-        const ip = getLocalIp();
+        const ip = '192.168.207.184'; //getLocalIp();
         const url = `http://${ip}:${PORT}/controller.html?room=${roomCode}`;
         const qrDataUrl = await QRcode.toDataURL(url);
         io.to(roomCode).emit('qr-generated', { qrDataUrl, url });
@@ -39,7 +39,7 @@ io.on('connection', (socket) => {
     });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
     console.log(`server work on: http://localhost:${PORT}`);
 });
 
