@@ -112,11 +112,38 @@ io.on('connection', (socket) => {
         if (typeof ack === 'function') ack({ ok: true });
     });
 
-    // Действие с телефона уходит только хосту своей комнаты
-    socket.on('controller-action', (action) => {
+    // Полное состояние контроллера уходит только хосту своей комнаты.
+    // seq       - номер пакета (хост отбрасывает устаревшие)
+    // left/right - зажата ли кнопка прямо сейчас
+    // jump/color - счётчики нажатий (хост реагирует, когда число выросло)
+    socket.on('controller-state', (d) => {
+        if (socket.data.isHost || !d) return;
+        const hostId = rooms.get(socket.data.roomCode);
+        if (!hostId) return;
+        io.to(hostId).emit('game-state', {
+            playerId: socket.id,
+            seq: Number(d.seq) || 0,
+            left: !!d.left,
+            right: !!d.right,
+            jump: Number(d.jump) || 0,
+            color: Number(d.color) || 0,
+        });
+    });
+
+    // ---------- Замер задержки: телефон -> сервер -> хост -> сервер -> телефон ----------
+    socket.on('latency-ping', (t) => {
         if (socket.data.isHost) return;
         const hostId = rooms.get(socket.data.roomCode);
-        if (hostId) io.to(hostId).emit('game-action', { playerId: socket.id, action });
+        if (hostId) io.to(hostId).emit('latency-ping', { playerId: socket.id, t });
+    });
+
+    socket.on('latency-pong', ({ playerId, t } = {}) => {
+        if (!socket.data.isHost) return;
+        const target = io.sockets.sockets.get(playerId);
+        // отвечаем только игроку из своей комнаты
+        if (target && target.data.roomCode === socket.data.roomCode) {
+            target.emit('latency-pong', t);
+        }
     });
 
     socket.on('disconnect', () => {

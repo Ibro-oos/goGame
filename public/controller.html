@@ -2,13 +2,15 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Контроллер</title>
     <style>
         body { 
             font-family: sans-serif; 
             text-align: center; 
             padding: 20px; 
+            user-select: none;
+            -webkit-user-select: none;
         }
         button { 
             width: 100%; 
@@ -16,56 +18,155 @@
             font-size: 20px; 
             margin: 10px 0; 
             cursor: pointer; 
-            touch-action: manipulation;
+            touch-action: none;
+            -webkit-touch-callout: none;
         }
+        button.pressed { background: #90caf9; }
         #error { color: #d32f2f; min-height: 24px; }
+        #net { display: flex; align-items: center; justify-content: center; gap: 8px;
+               color: #555; font-size: 14px; min-height: 22px; }
+        #dot { width: 12px; height: 12px; border-radius: 50%; background: #bbb; }
     </style>
 </head>
 <body>
     <h2>Комната: <span id="room-name"></span></h2>
     <div id="error"></div>
-    <button onclick="sendAction('COLOR')">Сменить цвет</button>
-    <button onclick="sendAction('JUMP')">Прыжок</button>
-    <button onclick="sendAction('MOVE_LEFT')">лево</button>
-    <button onclick="sendAction('MOVE_RIGHT')">право</button>
+    <div id="net"><span id="dot"></span><span id="ping"></span></div>
+    <button data-action="COLOR" disabled>Сменить цвет</button>
+    <button data-action="JUMP" disabled>Прыжок</button>
+    <button data-action="MOVE_LEFT" disabled>лево</button>
+    <button data-action="MOVE_RIGHT" disabled>право</button>
 
     <script src="/socket.io/socket.io.js"></script>
     <script>
-        const socket = io();
+        const socket = io({ transports: ['websocket'] });
         const roomCode = new URLSearchParams(location.search).get('room');
         const $error = document.getElementById('error');
+        const $ping = document.getElementById('ping');
+        const $dot = document.getElementById('dot');
+        const buttons = document.querySelectorAll('button[data-action]');
+        let joined = false;
+
         document.getElementById('room-name').textContent = roomCode || 'Ошибка';
 
         function setButtonsEnabled(enabled) {
-            document.querySelectorAll('button').forEach((b) => (b.disabled = !enabled));
+            buttons.forEach((b) => (b.disabled = !enabled));
         }
 
-        // Входим в комнату при каждом подключении:
-        // так телефон вернётся в игру, если связь на секунду пропала
         socket.on('connect', () => {
+            samples.length = 0;
             if (!roomCode) {
                 $error.textContent = 'Нет кода комнаты. Отсканируйте QR-код ещё раз.';
-                setButtonsEnabled(false);
                 return;
             }
             socket.emit('join-room', roomCode, (res) => {
-                if (res.ok) {
-                    $error.textContent = '';
-                    setButtonsEnabled(true);
-                } else {
-                    $error.textContent = res.error;
-                    setButtonsEnabled(false);
-                }
+                joined = res.ok;
+                $error.textContent = res.ok ? '' : res.error;
+                setButtonsEnabled(res.ok);
             });
         });
 
+        socket.on('disconnect', () => {
+            joined = false;
+            setButtonsEnabled(false);
+        });
+
         socket.on('room-closed', () => {
+            joined = false;
             $error.textContent = 'Хост закрыл комнату';
             setButtonsEnabled(false);
         });
 
-        function sendAction(action) {
-            socket.emit('controller-action', action);
+        // ---------- Состояние контроллера ----------
+        // left/right: зажата ли кнопка.  jump/color: сколько раз нажимали (счётчики).
+        const state = { left: false, right: false, jump: 0, color: 0 };
+        let seq = 0;
+
+        const HOLD = { MOVE_LEFT: 'left', MOVE_RIGHT: 'right' };
+        const TAP = { JUMP: 'jump', COLOR: 'color' };
+
+        // Всегда отправляем ПОЛНОЕ состояние с номером пакета.
+        // Потерянный пакет не страшен: следующий всё исправит.
+        function sendState() {
+            seq++;
+            socket.emit('controller-state', { ...state, seq });
+        }
+
+        // Пока кнопка движения зажата, повторяем состояние 20 раз в секунду
+        setInterval(() => {
+            if (joined && (state.left || state.right)) sendState();
+        }, 50);
+
+        // ---------- Кнопки ----------
+        const held = new Set();
+
+        function press(btn) {
+            const action = btn.dataset.action;
+            if (held.has(action)) return;
+            held.add(action);
+            btn.classList.add('pressed');
+            if (HOLD[action]) state[HOLD[action]] = true;
+            else if (TAP[action]) state[TAP[action]]++;
+            sendState(); // сразу, не дожидаясь таймера
+            if (navigator.vibrate) navigator.vibrate(10);
+        }
+
+        function release(btn) {
+            const action = btn.dataset.action;
+            if (!held.has(action)) return;
+            held.delete(action);
+            btn.classList.remove('pressed');
+            if (HOLD[action]) {
+                state[HOLD[action]] = false;
+                sendState();
+            }
+        }
+
+        buttons.forEach((btn) => {
+            btn.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                btn.setPointerCapture(e.pointerId);
+                press(btn);
+            });
+            btn.addEventListener('pointerup', () => release(btn));
+            btn.addEventListener('pointercancel', () => release(btn));
+            btn.addEventListener('lostpointercapture', () => release(btn));
+            btn.addEventListener('contextmenu', (e) => e.preventDefault());
+        });
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) buttons.forEach(release);
+        });
+
+        // ---------- Замер задержки ----------
+        // Круг: телефон -> сервер -> хост -> сервер -> телефон.
+        // Замеряем 2 раза в секунду, храним последние 60 замеров (около 30 секунд).
+        const samples = [];
+        const MAX_SAMPLES = 60;
+
+        setInterval(() => {
+            if (joined) socket.emit('latency-ping', performance.now());
+        }, 500);
+
+        socket.on('latency-pong', (t) => {
+            const rtt = performance.now() - t;
+            samples.push(rtt);
+            if (samples.length > MAX_SAMPLES) samples.shift();
+            showStats(rtt);
+        });
+
+        function showStats(last) {
+            const sorted = [...samples].sort((a, b) => a - b);
+            const avg = samples.reduce((s, v) => s + v, 0) / samples.length;
+            const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+            const max = sorted[sorted.length - 1];
+
+            $ping.textContent =
+                `сейчас ${Math.round(last)} · среднее ${Math.round(avg)} · ` +
+                `p95 ${Math.round(p95)} · макс ${Math.round(max)} мс`;
+
+            // Качество связи по p95: «типичный плохой момент», а не среднее
+            $dot.style.background = p95 < 60 ? '#43a047' : p95 < 150 ? '#fb8c00' : '#e53935';
         }
     </script>
 </body>
