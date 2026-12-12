@@ -8,6 +8,7 @@
         font-family: sans-serif; 
         text-align: center; 
         padding: 40px; 
+        overflow-x: hidden;
         }
         #box { 
         width: 100px; 
@@ -19,7 +20,7 @@
     </style>
 </head>
 <body>
-    <h1>Код комнаты: <span id="room-display"></span></h1>
+    <h1>Код комнаты: <span id="room-display">...</span></h1>
     <p>Отсканируйте QR-код телефоном (в одной Wi-Fi сети):</p>
     <img id="qr-img" alt="QR Code" />
     <p id="status">Ожидание игроков...</p>
@@ -29,32 +30,64 @@
     <script src="/socket.io/socket.io.js"></script>
     <script>
         const socket = io();
-        const roomCode = Math.random().toString(36).substring(2, 6).toUpperCase();
-        document.getElementById('room-display').textContent = roomCode;
-        socket.emit('create-room', roomCode);
-        socket.on('qr-generated', ({ qrDataUrl }) => {
-            document.getElementById('qr-img').src = qrDataUrl;
+        const players = new Set();
+
+        // Комнату создаём при каждом (пере)подключении к серверу.
+        // Код и QR приходят в ответе от сервера.
+        socket.on('connect', () => {
+            players.clear();
+            updateStatus();
+            socket.emit('create-room', ({ roomCode, qrDataUrl }) => {
+                document.getElementById('room-display').textContent = roomCode;
+                document.getElementById('qr-img').src = qrDataUrl;
+            });
         });
 
-        socket.on('player-joined', () => {
-            document.getElementById('status').textContent = 'Игрок подключен!';
+        function updateStatus() {
+            document.getElementById('status').textContent =
+                players.size === 0 ? 'Ожидание игроков...' : `Игроков подключено: ${players.size}`;
+        }
+
+        socket.on('player-joined', (playerId) => {
+            players.add(playerId);
+            updateStatus();
         });
 
+        socket.on('player-left', (playerId) => {
+            players.delete(playerId);
+            updateStatus();
+        });
+
+        // ---------- Квадрат ----------
         const box = document.getElementById('box');
-        let posX = 0;
+        const state = { x: 0, y: 0 };   // всё положение хранится в одном месте
+        const STEP = 20;
+
+        function render() {
+            box.style.transform = `translate(${state.x}px, ${state.y}px)`;
+        }
+
+        // Не даём квадрату уйти за края окна
+        function clampX() {
+            const limit = window.innerWidth / 2 - 50;
+            state.x = Math.max(-limit, Math.min(limit, state.x));
+        }
 
         socket.on('game-action', ({ action }) => {
             if (action === 'COLOR') {
-                box.style.background = '#' + Math.floor(Math.random() * 16777215).toString(16);
+                box.style.background = `hsl(${Math.random() * 360}, 80%, 55%)`;
             } else if (action === 'JUMP') {
-                box.style.transform = `translate(${posX}px, -50px)`;
-                setTimeout(() => box.style.transform = `translate(${posX}px, 0px)`, 200);
+                state.y = -50;
+                render();
+                setTimeout(() => { state.y = 0; render(); }, 200);
             } else if (action === 'MOVE_LEFT') {
-                posX -= 20;
-                box.style.transform = `translateX(${posX}px)`;
+                state.x -= STEP;
+                clampX();
+                render();
             } else if (action === 'MOVE_RIGHT') {
-                posX += 20;
-                box.style.transform = `translateX(${posX}px)`;
+                state.x += STEP;
+                clampX();
+                render();
             }
         });
     </script>

@@ -16,11 +16,14 @@
             font-size: 20px; 
             margin: 10px 0; 
             cursor: pointer; 
+            touch-action: manipulation;
         }
+        #error { color: #d32f2f; min-height: 24px; }
     </style>
 </head>
 <body>
     <h2>Комната: <span id="room-name"></span></h2>
+    <div id="error"></div>
     <button onclick="sendAction('COLOR')">Сменить цвет</button>
     <button onclick="sendAction('JUMP')">Прыжок</button>
     <button onclick="sendAction('MOVE_LEFT')">лево</button>
@@ -30,14 +33,39 @@
     <script>
         const socket = io();
         const roomCode = new URLSearchParams(location.search).get('room');
+        const $error = document.getElementById('error');
         document.getElementById('room-name').textContent = roomCode || 'Ошибка';
 
-        if (roomCode) {
-            socket.emit('join-room', roomCode);
+        function setButtonsEnabled(enabled) {
+            document.querySelectorAll('button').forEach((b) => (b.disabled = !enabled));
         }
 
+        // Входим в комнату при каждом подключении:
+        // так телефон вернётся в игру, если связь на секунду пропала
+        socket.on('connect', () => {
+            if (!roomCode) {
+                $error.textContent = 'Нет кода комнаты. Отсканируйте QR-код ещё раз.';
+                setButtonsEnabled(false);
+                return;
+            }
+            socket.emit('join-room', roomCode, (res) => {
+                if (res.ok) {
+                    $error.textContent = '';
+                    setButtonsEnabled(true);
+                } else {
+                    $error.textContent = res.error;
+                    setButtonsEnabled(false);
+                }
+            });
+        });
+
+        socket.on('room-closed', () => {
+            $error.textContent = 'Хост закрыл комнату';
+            setButtonsEnabled(false);
+        });
+
         function sendAction(action) {
-            socket.emit('controller-action', { roomCode, action });
+            socket.emit('controller-action', action);
         }
     </script>
 </body>
